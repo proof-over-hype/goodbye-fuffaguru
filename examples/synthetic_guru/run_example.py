@@ -11,13 +11,21 @@ code, so no rule can have a real edge on it. The story:
    variants tried, and a confirmation period he never saw.
 
 Run:  python examples/synthetic_guru/run_example.py  [--quick] [--out DIR]
+      python examples/synthetic_guru/run_example.py  --verify
+
+--verify reruns everything in a temporary folder and checks it byte for byte
+against the files committed in examples/synthetic_guru/published/. It also stops
+before the confirmation period if the rules differ from the recipe frozen there.
 """
 
 from __future__ import annotations
 
 import argparse
+import hashlib
 import itertools
+import json
 import sys
+import tempfile
 from pathlib import Path
 
 import numpy as np
@@ -42,12 +50,30 @@ GRID = {
 }
 
 
+PUBLISHED = HERE / "published"
+TRADE_COLUMNS = ["entry_time", "side", "entry_price", "stop_price", "target_price", "risk", "outcome",
+                 "gross_r", "cost_r", "net_r", "flipped_gross_r", "flipped_net_r"]
+CHECKED_FILES = ["trades_development.csv", "trades_confirmation.csv"]
+
+
+def sha256_file(path: Path) -> str:
+    return hashlib.sha256(Path(path).read_bytes()).hexdigest()
+
+
+def write_trades(res: pd.DataFrame, path: Path) -> None:
+    """Every trade, one row each: what was traded, the cost, and the same trade in the opposite direction."""
+    df = res[TRADE_COLUMNS].copy()
+    df["entry_time"] = pd.to_datetime(df["entry_time"]).dt.strftime("%Y-%m-%dT%H:%M:%SZ")
+    df.to_csv(path, index=False, float_format="%.6f", lineterminator="\n")
+
+
 def mean_net(recipe: LevelRecipe, bars, levels, prices=None) -> float:
     res = recipe.run(bars, levels, prices)
     return float(res["net_r"].mean()) if len(res) else float("nan")
 
 
-def run(out_dir: Path, quick: bool = False, seed: int = 7, verbose: bool = True) -> dict:
+def run(out_dir: Path, quick: bool = False, seed: int = 7, verbose: bool = True,
+        required_sha256: str | None = None) -> dict:
     out_dir = Path(out_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
     say = print if verbose else (lambda *a, **k: None)
@@ -73,6 +99,7 @@ def run(out_dir: Path, quick: bool = False, seed: int = 7, verbose: bool = True)
     n_trials = len(scores)
     best_score, best = max(scores, key=lambda x: (x[0] if not np.isnan(x[0]) else -9))
     dev_res = best.run(dev, lv_dev)
+    write_trades(dev_res, out_dir / "trades_development.csv")
     s = summarize_r(dev_res["net_r"])
     days = win_rate_by_days(dev_res["entry_time"], dev_res["net_r"])
     say(f"Variants tried: {n_trials}. Best: {best.to_dict()}")
@@ -104,12 +131,16 @@ def run(out_dir: Path, quick: bool = False, seed: int = 7, verbose: bool = True)
     }
     frozen = freeze_recipe(recipe_doc, out_dir / "recipe.frozen.json", overwrite=True)
     say(f"  frozen with sha256 {frozen['frozen']['sha256'][:16]}...")
+    if required_sha256 is not None and frozen["frozen"]["sha256"] != required_sha256:
+        # The confirmation data have not been touched yet: stop before looking at them.
+        raise SystemExit("The rules differ from the published frozen recipe: confirmation not run.")
 
-    # 4. The checks.
+    # 4. The checks. The confirmation period is evaluated only from here on, after the freeze.
     sims = 40 if quick else 100
     fake_dev = fake_levels_test(lambda p: mean_net(best, dev, lv_dev, p), lv_dev["price"], lv_dev["scale"],
                                 n_sims=sims, seed=1)
     conf_res = best.run(conf, lv_conf)
+    write_trades(conf_res, out_dir / "trades_confirmation.csv")
     rd_conf = random_direction_test(conf_res["net_r"], conf_res["flipped_net_r"], seed=2)
     fake_conf = fake_levels_test(lambda p: mean_net(best, conf, lv_conf, p), lv_conf["price"], lv_conf["scale"],
                                  n_sims=sims // 2, seed=3)
@@ -132,6 +163,16 @@ def run(out_dir: Path, quick: bool = False, seed: int = 7, verbose: bool = True)
         ],
     )
     path = rc.write(out_dir / "REALITY_CHECK.md")
+    sums = {name: sha256_file(out_dir / name) for name in CHECKED_FILES}
+    # The trial log records the time of each trial; the fingerprint ignores only that field.
+    rows = [json.loads(x) for x in (out_dir / "trials.jsonl").read_text(encoding="utf-8").splitlines() if x]
+    for r in rows:
+        r.pop("time_utc", None)
+    sums["trials.jsonl (without time_utc)"] = hashlib.sha256(
+        "\n".join(json.dumps(r, sort_keys=True) for r in rows).encode()).hexdigest()
+    sums["n_trials"] = len(rows)
+    sums["recipe_sha256"] = frozen["frozen"]["sha256"]
+    (out_dir / "checksums.json").write_text(json.dumps(sums, indent=2) + "\n", encoding="utf-8")
     say(f"Verdict: {rc.verdict}\nReport: {path}")
     return {"verdict": rc.verdict, "best_score": best_score, "dev_summary": s, "confirmation": confirmation,
             "n_trials": n_trials, "report": path, "claimed_days": claimed, "shown_wins": shown_wins}
@@ -142,8 +183,22 @@ def main(argv=None) -> None:
     ap.add_argument("--out", default=str(HERE / "output"), help="output folder (ignored by git)")
     ap.add_argument("--quick", action="store_true", help="smaller data, faster")
     ap.add_argument("--seed", type=int, default=7)
+    ap.add_argument("--verify", action="store_true",
+                    help="rerun in a temporary folder and compare with examples/synthetic_guru/published/")
     args = ap.parse_args(argv)
-    run(Path(args.out), quick=args.quick, seed=args.seed)
+    if not args.verify:
+        run(Path(args.out), quick=args.quick, seed=args.seed)
+        return
+    expected = json.loads((PUBLISHED / "checksums.json").read_text(encoding="utf-8"))
+    with tempfile.TemporaryDirectory() as tmp:
+        run(Path(tmp), seed=args.seed, required_sha256=expected["recipe_sha256"])
+        got = json.loads((Path(tmp) / "checksums.json").read_text(encoding="utf-8"))
+    bad = [k for k in expected if got.get(k) != expected[k]]
+    for k in expected:
+        print(f"  {'OK  ' if k not in bad else 'DIFF'} {k}")
+    if bad:
+        raise SystemExit(f"Not reproduced: {', '.join(bad)}")
+    print("Reproduced: every published file matches byte for byte.")
 
 
 if __name__ == "__main__":

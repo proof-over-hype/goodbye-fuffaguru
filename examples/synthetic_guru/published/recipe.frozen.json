@@ -1,0 +1,42 @@
+{
+  "recipe": {
+    "name": "synthetic guru - fade the first return to a swing level",
+    "source": "synthetic example, no real trader",
+    "hypothesis": "Fading the first return to an untouched swing level makes money after costs.",
+    "rules": {
+      "stop_atr": 2.0,
+      "target_r": 3.0,
+      "breakeven_at_r": null,
+      "max_bars": 96,
+      "max_age": 960,
+      "trend_bars": 200,
+      "cost": 0.25,
+      "atr_n": 14,
+      "levels": "swing highs/lows, 5 bars each side, confirmed after 5 bars"
+    },
+    "data": {
+      "development": "synthetic 15-minute bars",
+      "confirmation": "new synthetic bars, 3x longer"
+    },
+    "costs": {
+      "round_trip_price": 0.25
+    },
+    "controls": [
+      "random direction at the same instants",
+      "fake levels shifted by 0.5-3 ATR",
+      "48 variants tried: adjust p-values",
+      "confirmation period"
+    ],
+    "closing_rules": [
+      "Dead if the mean result after costs in the confirmation period is not above zero.",
+      "Dead if it does not beat random direction at the same instants (p <= 0.05 after adjustment).",
+      "Dead if real levels do not beat fake levels (p <= 0.05).",
+      "No change of any parameter after seeing the numbers."
+    ]
+  },
+  "frozen": {
+    "sha256": "1fd40f3d9f64e1b6eba848082aac58ae1139a0969d1325ce687d9caafc7a9379",
+    "frozen_at_utc": "2026-12-05T16:45:53Z",
+    "tool": "goodbye-fuffaguru 0.1.0"
+  }
+}

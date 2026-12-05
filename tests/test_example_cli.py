@@ -26,6 +26,22 @@ def test_synthetic_guru_looks_good_in_sample_but_has_no_edge(tmp_path):
     assert (tmp_path / "REALITY_CHECK.md").exists() and (tmp_path / "recipe.frozen.json").exists()
 
 
+def test_published_example_is_reproduced_byte_for_byte(capsys):
+    load_example().main(["--verify"])
+    assert "Reproduced" in capsys.readouterr().out
+
+
+def test_published_trades_match_the_report():
+    pub = ROOT / "examples" / "synthetic_guru" / "published"
+    dev = pd.read_csv(pub / "trades_development.csv")
+    conf = pd.read_csv(pub / "trades_confirmation.csv")
+    # values are written with 6 decimals, so allow the rounding
+    assert np.allclose(dev["net_r"], dev["gross_r"] - dev["cost_r"], rtol=0, atol=2e-6)
+    assert np.allclose(dev["flipped_net_r"], dev["flipped_gross_r"] - dev["cost_r"], rtol=0, atol=2e-6)
+    assert len(dev) == 214 and len(conf) == 664
+    assert round(dev["net_r"].mean(), 3) == 0.220 and round(conf["net_r"].mean(), 3) == -0.007
+
+
 def test_cli_verify_and_freeze(tmp_path):
     bars = random_walk_bars(3000, freq="1min", seed=3)
     bars.reset_index().to_csv(tmp_path / "bars.csv", index=False)

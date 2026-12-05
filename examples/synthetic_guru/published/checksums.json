@@ -1,0 +1,7 @@
+{
+  "trades_development.csv": "4751f799d37d12aa07077bffb204b509e21ba2ab3b4e68e326a80f2f3a97c941",
+  "trades_confirmation.csv": "dfac197df9bd801c83c5f9acc30914edb0352b47556351a118c93ba72a35f982",
+  "trials.jsonl (without time_utc)": "951b9e8561cc76857a44d4416e8f7ce204389b8829148d5e8b45f7ba99a2cffa",
+  "n_trials": 48,
+  "recipe_sha256": "1fd40f3d9f64e1b6eba848082aac58ae1139a0969d1325ce687d9caafc7a9379"
+}
